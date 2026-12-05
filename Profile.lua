@@ -10,6 +10,19 @@ local page = 1
 local pendingProfile
 local confirmation = "SOCIAL_CREDIT_CONFIRM_ZERO"
 local confirmDelete = "SOCIAL_CREDIT_CONFIRM_DELETE"
+local outcomeLines = {
+    [0] = "Strive to be a better citizen to increase your Social Credit Score!",
+    [0.5] = "Your civic record needs urgent attention!",
+    [1] = "Start rebuilding your civic record today!",
+    [1.5] = "A little civic effort would go a long way!",
+    [2] = "Your fellow citizens are counting on you to improve!",
+    [2.5] = "You're making progress. Keep at it!",
+    [3] = "A solid effort, citizen. Keep it up!",
+    [3.5] = "Your civic contributions are appreciated!",
+    [4] = "Well done! You're setting a good example.",
+    [4.5] = "Excellent work! Your community is lucky to have you.",
+    [5] = "Amazing work, you're an upstanding citizen!",
+}
 
 local function dismissConfirmation()
     if not StaticPopup_Hide then return end
@@ -106,8 +119,8 @@ local function combatRate(row)
     return (dps or "DPS —") .. "  /  " .. (hps or "HPS —")
 end
 
-local function statsText(subject)
-    local stats = S.Eligible(subject) and S.ProfileStats(subject)
+local function statsText(subject, selfProfile)
+    local stats = (selfProfile or S.Eligible(subject)) and S.ProfileStats(subject)
     local tree, name, role, lastSeen = S.CurrentBuild(subject)
     local build = S.BuildStats(subject, tree, role)
     local rows, lifetime = {}, {}
@@ -121,33 +134,42 @@ local function statsText(subject)
         local clears = bracket and bracket.clears or 0
         local active = combatRate(bracket and bracket.rate)
         if tree and role and clears < 3 then active = ("%d of 3 qualifying clears"):format(clears) end
-        rows[#rows + 1] = captions[size] .. "\n" .. active
         local lifetimeClears = stats and stats.runs and stats.runs[size] or 0
         local lifetimeRate = stats and stats.rates and stats.rates[size]
+        local lifetimeCaption = combatRate(lifetimeRate)
+        rows[#rows + 1] = captions[size] .. "\n" .. (selfProfile and lifetimeCaption or active)
         lifetime[#lifetime + 1] = ("Lifetime · %d completed runs\n%s"):format(lifetimeClears,
-            combatRate(lifetimeRate))
+            lifetimeCaption)
     end
     local function value(key) return stats and stats[key] and tostring(stats[key]) or "—" end
     local played = stats and stats.played
-    local rolls = stats and stats.rollCount
-    local rollAverage = rolls and rolls > 0 and ("%.2f (%d rolls)"):format(stats.rollSum / rolls, rolls)
-    local choices = stats and stats.needGreed
-    local needToGreed = choices and choices.need + choices.greed > 0
-        and ("%d:%d"):format(choices.need, choices.greed)
+    local localRolls = selfProfile and stats and stats.gearRolls
+    local rolls = localRolls and localRolls.count or stats and stats.rollCount
+    local rollSum = localRolls and localRolls.sum or stats and stats.rollSum
+    local rollAverage = rolls and rolls > 0 and rollSum and ("%.2f (%d rolls)"):format(rollSum / rolls, rolls)
+    local choices = localRolls or stats and stats.needGreed
+    local need, greed = choices and choices.need or 0, choices and choices.greed or 0
+    local needToGreed = need + greed > 0 and ("%d:%d"):format(need, greed)
     return rows, {
         "Dungeons completed  " .. value("dungeons"),
         "Battlegrounds completed  " .. value("battlegrounds"),
         "Peak Classic GearScore  " .. value("gear"),
         "Time played  " .. (played and ("%dd %dh %dm"):format(
             math.floor(played / 86400), math.floor(played / 3600) % 24, math.floor(played / 60) % 60) or "—"),
-        "Total Reviews Given  " .. value("reviewsGiven"),
+        selfProfile and "" or "Total Reviews Given  " .. value("reviewsGiven"),
         "Average Gear Roll  " .. (rollAverage or "—"),
         "Need-to-Greed  " .. (needToGreed or "—"),
         "Explicit Words  " .. value("explicitWords"),
         "Professions\n" .. (stats and stats.professions or "—"),
     }, stats and stats.stamp and ("Shared " .. date("%d %b %Y %H:%M", stats.stamp))
         or (stats and stats.groupRuns and "Group-observed clears" or "No stats shared"),
-        heading, lifetime
+        selfProfile and "Lifetime combat stats" or heading, lifetime
+end
+
+local function updateWhisperOption(editor)
+    local anonymous = editor.anonymous:GetChecked()
+    if anonymous then editor.whisper:SetChecked(false) end
+    editor.whisper:SetEnabled(not anonymous)
 end
 
 local function showEditor()
@@ -159,6 +181,9 @@ local function showEditor()
     if old and old.deleted then old = nil end
     frame.editor.stars = old and old.stars or nil
     frame.editor.body:SetText(old and old.text or "")
+    frame.editor.anonymous:SetChecked(old and old.anonymous == true or false)
+    frame.editor.whisper:SetChecked(false)
+    updateWhisperOption(frame.editor)
     previewRating(frame.editor, frame.editor.stars)
     frame.editor.delete:SetShown(old ~= nil)
     frame.editorShade:Show()
@@ -339,10 +364,10 @@ local function build()
     local editor = CreateFrame("Frame", nil, shade)
     f.editor = editor
     editor:SetFrameLevel(f:GetFrameLevel() + 10)
-    editor:SetSize(494, 255)
+    editor:SetSize(494, 302)
     editor:SetPoint("CENTER")
     editor:EnableMouse(true)
-    surface(editor, 0, 0, 494, 255, .23, .12, .14)
+    surface(editor, 0, 0, 494, 302, .23, .12, .14)
     surface(editor, 0, 0, 494, 2, .72, .48, .32)
     label(editor, 20, 17, 430, "GameFontHighlightLarge", cream, "Your review")
     local starsX = 162
@@ -390,15 +415,37 @@ local function build()
         elseif caret + lineHeight > scroll + 66 then scroller:SetVerticalScroll(caret + lineHeight - 66) end
     end)
     scroller:SetScrollChild(body)
-    editor.message = label(editor, 20, 189, 451, "GameFontHighlightSmall", gold)
+    editor.anonymous = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
+    editor.anonymous:SetPoint("TOPLEFT", 19, -183)
+    editor.anonymous:SetSize(25, 25)
+    label(editor, 48, 190, 172, "GameFontHighlightSmall", cream, "Anonymous review")
+    editor.whisper = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
+    editor.whisper:SetPoint("TOPLEFT", 228, -183)
+    editor.whisper:SetSize(25, 25)
+    label(editor, 257, 190, 212, "GameFontHighlightSmall", cream, "Whisper outcome to player")
+    editor.anonymous:SetScript("OnClick", function() updateWhisperOption(editor) end)
+    label(editor, 20, 210, 454, "GameFontHighlightSmall", muted,
+        "Anonymity hides your name in the addon UI. Earlier named copies may still be visible.")
+    editor.message = label(editor, 20, 242, 451, "GameFontHighlightSmall", gold)
     shade:SetScript("OnHide", function()
         dismissConfirmation()
         body:ClearFocus()
         editor.message:SetText("")
     end)
-    local function save(subject, stars, comment)
-        if S.SaveReview(subject, stars, comment) then shade:Hide()
-        else editor.message:SetText("Review could not be saved.") end
+    local function save(draft)
+        local record = S.SaveReview(draft.subject, draft.stars, draft.comment, draft.anonymous)
+        if not record then
+            editor.message:SetText("Review could not be saved.")
+            return
+        end
+        shade:Hide()
+        if not draft.whisper or record.anonymous then return end
+        local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+        local _, _, address = S.Identity(record.subjectName)
+        local message = ("[Social Credit System]: %s has reviewed you %g/5 stars. %s")
+            :format(record.name, record.stars, outcomeLines[record.stars])
+        local ok, result = pcall(send, message, "WHISPER", nil, address)
+        if not ok or result == false then print("Social Credit System: review saved. The outcome whisper failed.") end
     end
     if StaticPopupDialogs then
         StaticPopupDialogs[confirmation] = {
@@ -408,7 +455,7 @@ local function build()
             OnAccept = function(_, draft)
                 if not draft or S.openSubject ~= draft.subject or not shade:IsVisible() then return end
                 local latest = (S.db.reviews[draft.subject] or {})[S.me.key]
-                if (latest and latest.revision) == draft.revision then save(draft.subject, 0, draft.comment)
+                if (latest and latest.revision) == draft.revision then save(draft)
                 else editor.message:SetText("The review changed. Reopen the editor before saving.") end
             end,
         }
@@ -423,7 +470,7 @@ local function build()
             end,
         }
     end
-    editor.delete = button(editor, 20, 213, 115, "Delete review", function()
+    editor.delete = button(editor, 20, 264, 115, "Delete review", function()
         local subject = S.openSubject
         local old = (S.db.reviews[subject] or {})[S.me.key]
         if not old or old.deleted or S.db.authored[subject] ~= S.me.key then return end
@@ -433,8 +480,8 @@ local function build()
             editor.message:SetText("Close the active dialog and try again.")
         end
     end)
-    button(editor, 262, 213, 94, "Cancel", function() shade:Hide() end)
-    editor.save = button(editor, 363, 213, 111, "Save review", function()
+    button(editor, 262, 264, 94, "Cancel", function() shade:Hide() end)
+    editor.save = button(editor, 363, 264, 111, "Save review", function()
         if not editor.stars then editor.message:SetText("Choose a rating."); return end
         local comment = body:GetText():gsub("[%c]", " "):match("^%s*(.-)%s*$")
         if not S.ValidText(comment) then
@@ -443,15 +490,17 @@ local function build()
         end
         local subject = S.openSubject
         local old = (S.db.reviews[subject] or {})[S.me.key]
+        local draft = {subject = subject, stars = editor.stars, comment = comment, revision = old and old.revision,
+            anonymous = editor.anonymous:GetChecked(), whisper = editor.whisper:GetChecked()}
         if editor.stars == 0 and (not old or old.stars ~= 0) then
             body:ClearFocus()
             if not StaticPopup_Show or not StaticPopup_Show(confirmation, S.db.names[subject], nil,
-                {subject = subject, revision = old and old.revision, comment = comment}) then
+                draft) then
                 editor.message:SetText("Close the active dialog and try again.")
             end
             return
         end
-        save(subject, editor.stars, comment)
+        save(draft)
     end)
     shade:Hide()
     f:Hide()
@@ -542,13 +591,15 @@ function S.Refresh(subject)
     frame.next:SetShown(not selfProfile)
     frame.previous:SetEnabled(page > 1)
     frame.next:SetEnabled(page < pages)
-    frame.empty:SetText(selfProfile and "Personal combat and character stats" or #rows == 0 and ("No " .. (filter == "Newest" and "" or filter:lower() .. " ") .. "reviews") or "")
+    frame.empty:SetText(selfProfile and "You can't see written reviews of your own character."
+        or #rows == 0 and ("No " .. (filter == "Newest" and "" or filter:lower() .. " ") .. "reviews") or "")
     local friends, guildmates = S.ReviewRelationships()
     for i, slot in ipairs(frame.rows) do
         local row = rows[(page - 1) * perPage + i]
-        local ownReview = row ~= nil and (row.author == S.me.key or S.db.alts[row.author] == true)
-        local friend = row ~= nil and not ownReview and friends[row.author] == true
-        local guildmate = row ~= nil and not ownReview and guildmates[row.author] == true
+        local named = row ~= nil and not row.anonymous
+        local ownReview = named and (row.author == S.me.key or S.db.alts[row.author] == true)
+        local friend = named and not ownReview and friends[row.author] == true
+        local guildmate = named and not ownReview and guildmates[row.author] == true
         slot.ownReview:SetShown(ownReview)
         if ownReview then
             slot.ownReview:SetText(row.author == S.me.key and "Your review" or "Your alt's review")
@@ -563,7 +614,7 @@ function S.Refresh(subject)
         slot.card:SetShown(row ~= nil)
         slot.zero:SetShown(row ~= nil and row.stars == 0)
         if row then
-            slot.name:SetText(row.name)
+            slot.name:SetText(row.anonymous and "Anonymous" or row.name)
             slot.stamp:SetText(date("%d %b %Y", row.time))
             slot.body:SetText(row.text ~= "" and row.text or "Rating only")
             S.PaintAverageStars(slot.icons, row.stars, 16)
@@ -580,7 +631,7 @@ function S.Refresh(subject)
     frame.activeInstance:SetText(instanceName and (instanceName .. "\n" ..
         (instanceRates and (instanceRates[3] + instanceRates[6] > 0) and combatRate(instanceRates)
             or "Waiting for meter data")) or "")
-    local rates, stats, shared, ratesHeading, lifetime = statsText(subject)
+    local rates, stats, shared, ratesHeading, lifetime = statsText(subject, selfProfile)
     frame.lifetimeRates = lifetime
     frame.ratesHeading:SetText(ratesHeading)
     for i, line in ipairs(rates) do frame.rates[i]:SetText(line) end
@@ -619,6 +670,10 @@ local function open(key, unit, returnTo, preview)
         S.RequestReviewGuildRoster()
         S.Query(key)
     end
+end
+
+function S.OpenSelfProfile(returnTo)
+    if S.me then open(S.me.key, "player", returnTo) end
 end
 
 local function inspect(unit)
@@ -733,7 +788,7 @@ SLASH_SOCIALCREDITSYSTEM1 = "/scs"
 SlashCmdList.SOCIALCREDITSYSTEM = function(input)
     pendingProfile = nil
     if S.me and input:lower():match("^%s*self%s*$") then
-        open(S.me.key, "player")
+        S.OpenSelfProfile()
     elseif input:match("^%s*$") then
         local id = inspect("target")
         open(id and id.key, "target")
@@ -752,11 +807,14 @@ S.On("PLAYER_LOGIN", function()
             root:CreateButton("Open SCS", function() S.OpenNamedProfile(name, nil, true, unit) end)
         end)
     end
-    for _, kind in ipairs({"PLAYER", "TARGET", "FOCUS", "PARTY", "RAID_PLAYER", "RAID"}) do
+    for _, kind in ipairs({"SELF", "PLAYER", "TARGET", "FOCUS", "PARTY", "RAID_PLAYER", "RAID"}) do
         Menu.ModifyMenu("MENU_UNIT_" .. kind, function(_, root, context)
-            local unit = context and context.unit
+            local unit = kind == "SELF" and "player" or context and context.unit
             local id = unit and inspect(unit)
-            if id and not S.db.alts[id.key] then
+            if id and id.key == S.me.key then
+                root:CreateDivider()
+                root:CreateButton("My stats", function() S.OpenSelfProfile() end)
+            elseif id and not S.db.alts[id.key] then
                 root:CreateDivider()
                 root:CreateButton("Social Credit", function() open(id.key, unit) end)
             end

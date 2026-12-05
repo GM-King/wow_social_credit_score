@@ -17,7 +17,7 @@ function S.BlackMarkReviewers(key)
             local _, guildmates = S.ReviewRelationships()
             for author, record in pairs(reviews) do
                 if record.stars == 0 and (S.db.alts[author] or guildmates[author]) then
-                    reviewers[#reviewers + 1] = author == S.me.key and "Your review"
+                    reviewers[#reviewers + 1] = record.anonymous and "Anonymous" or author == S.me.key and "Your review"
                         or S.db.alts[author] and ("Your alt · " .. record.name) or record.name
                 end
             end

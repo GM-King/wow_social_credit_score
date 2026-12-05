@@ -137,7 +137,7 @@ end
 
 local function reviewPayload(record)
     return table.concat({record.subject, record.subjectName, record.author, record.name,
-        record.revision, record.time, record.deleted and "-" or record.stars, record.text or ""}, "~")
+        record.revision, record.time, S.ReviewRatingToken(record), record.text or ""}, "~")
 end
 
 local function deliver(key, record, relayed)
@@ -186,13 +186,13 @@ local function backupToPeer(key, cap)
     end
 end
 
-function S.Publish(record)
+function S.Publish(record, privacyChanged)
     local subject = record.subject
     local retractions = S.db.reviewRetractions[subject] or {}
     local beginning = subject .. "~" .. record.author .. "~"
     for fingerprint in pairs(S.db.deliveries) do
         if fingerprint:sub(1, #beginning) == beginning then
-            if record.deleted then
+            if record.deleted or privacyChanged then
                 for peer in pairs(S.db.deliveries[fingerprint]) do retractions[peer] = true end
             end
             S.db.deliveries[fingerprint] = nil
@@ -431,10 +431,14 @@ end
 local function review(kind, body, key)
     local subject, subjectName, author, name, revision, stamp, stars, comment =
         body:match("^([^~]+)~([^~]+)~([^~]+)~([^~]+)~(%d+)~(%d+)~([^~]+)~(.*)$")
-    local deleted = stars == "-" and comment == ""
+    -- Legacy clients reject this rating token before displaying the author.
+    local anonymous = stars and stars:sub(1, 1) == "a" or nil
+    if anonymous then stars = stars:sub(2) end
+    local deleted = not anonymous and stars == "-" and comment == ""
     if not stars or not (deleted or stars:match("^%d$") or stars:match("^%d%.5$")) then return end
     local record = {subject = subject, subjectName = subjectName, author = author, name = name,
-        revision = tonumber(revision), time = tonumber(stamp), stars = tonumber(stars), text = comment, level60 = true}
+        revision = tonumber(revision), time = tonumber(stamp), stars = tonumber(stars), text = comment,
+        anonymous = anonymous, level60 = true}
     if deleted then record.deleted, record.text = true, nil end
     if not S.ValidRecord(record) or S.db.alts[subject] or key == subject then return end
     if kind == "R" then

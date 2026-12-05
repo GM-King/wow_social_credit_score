@@ -281,6 +281,12 @@ local function buildHistory()
             S.RefreshPlayerHistory()
         end)
     end
+    local myStats = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    f.myStats = myStats
+    myStats:SetSize(108, 24)
+    myStats:SetPoint("TOPLEFT", 355, -57)
+    myStats:SetText("My stats")
+    myStats:SetScript("OnClick", function() S.OpenSelfProfile(showHistory) end)
 
     local scroll = CreateFrame("ScrollFrame", "SocialCreditSystemHistoryScroll", f, "UIPanelScrollFrameTemplate")
     f.scroll = scroll

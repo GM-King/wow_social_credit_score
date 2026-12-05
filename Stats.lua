@@ -3,6 +3,11 @@ local stats, run, fight
 local observed, pending, meterContext, baselineReady = {}, {}, nil, false
 local closing, instanceRetry
 local meter = C_DamageMeter
+
+local function refreshSelfProfile()
+    if S.Refresh and S.openSubject == S.me.key then S.Refresh(S.me.key) end
+end
+
 local sizes = {5, 10, 20, 40}
 local slots = {1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
 local slotWeights = {
@@ -62,7 +67,10 @@ local function scanEquipment()
             end
         end
     end
-    if not incomplete then stats.gear = math.max(stats.gear or 0, math.floor(total)) end
+    if not incomplete then
+        stats.gear = math.max(stats.gear or 0, math.floor(total))
+        refreshSelfProfile()
+    end
 end
 
 local function queueGear()
@@ -98,6 +106,7 @@ local function professions()
     if #result > 0 then
         table.sort(result)
         stats.professions = table.concat(result, ", ")
+        refreshSelfProfile()
     end
 end
 
@@ -249,7 +258,7 @@ local function complete(kind, participants, stamp, objective)
         end
         S.InvalidateScores()
     end
-    if S.Refresh and S.openSubject == S.me.key then S.Refresh(S.me.key) end
+    refreshSelfProfile()
 end
 
 local function nextWing()
@@ -372,10 +381,6 @@ local function finalize()
     end
 end
 
-local function refreshRun()
-    if S.Refresh and S.openSubject == S.me.key then S.Refresh(S.me.key) end
-end
-
 local function refreshInstance(retries)
     if not stats then return end
     if not updateInstance() then
@@ -388,7 +393,7 @@ local function refreshInstance(retries)
         return
     end
     if run ~= meterContext then resetMeter() end
-    refreshRun()
+    refreshSelfProfile()
 end
 
 function S.ActiveInstance()
@@ -541,6 +546,7 @@ local function recordGearRoll(encounter, key)
                 rolls.seen[identity] = true
                 rolls.count, rolls.sum = rolls.count + 1, rolls.sum + roll
             end
+            refreshSelfProfile()
             return
         end
     end
@@ -644,6 +650,7 @@ S.On("SKILL_LINES_CHANGED", function() if stats then professions() end end)
 S.On("TIME_PLAYED_MSG", function(seconds)
     if not stats or not S.Readable(seconds) or type(seconds) ~= "number" then return end
     stats.played = seconds
+    refreshSelfProfile()
 end)
 
 local function recoverDungeonClears()

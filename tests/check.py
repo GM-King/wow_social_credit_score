@@ -102,6 +102,9 @@ local methods = setmetatable({
     SetPoint = function(self, ...) self.point = {...} end,
     SetColorTexture = function(self, ...) self.color = {...} end,
     SetShown = function(self, value) self.shown = value end,
+    SetChecked = function(self, value) self.checked = value end,
+    GetChecked = function(self) return rawget(self, "checked") == true end,
+    SetEnabled = function(self, value) self.enabled = value end,
     SetTexture = function(self, path) self.texture = path end,
     SetTexCoord = function(self, ...) self.uv = {...} end,
     SetScale = function(self, value) self.scale = value end,
@@ -1945,4 +1948,129 @@ end
 assert(S.ProfileStats(key).dungeons == 2)
 """)
 print("PASS: all 17 Master Spelunker objectives, split-wing clears, loot fallback, recovery and sync")
+
+anonymous_author = Client("Civic Reviewer")
+anonymous_author.lua.execute("""
+local S, key = state, "test-subject"
+local sent, lines = {}, {}
+C_ChatInfo.SendChatMessage = function(message, channel, language, target)
+    assert(channel == "WHISPER" and language == nil and target == "Test-Subject")
+    assert(S.db.reviews[key][S.me.key], "Whisper preceded the saved review")
+    sent[#sent + 1] = message
+end
+SlashCmdList.SOCIALCREDITSYSTEM("")
+local profile = SocialCreditSystemProfile
+for half = 0, 10 do
+    profile.edit.OnClick()
+    local editor = profile.editor
+    assert(not editor.whisper:GetChecked() and not editor.anonymous:GetChecked())
+    editor.stars = half / 2
+    editor.whisper:SetChecked(true)
+    editor.save.OnClick()
+    if half == 0 then
+        assert(popup and #sent == 0)
+        StaticPopup_Hide(popup.which)
+        assert(#sent == 0 and not S.db.reviews[key])
+        editor.save.OnClick()
+        StaticPopupDialogs[popup.which].OnAccept(nil, popup.data)
+    end
+    assert(#sent == half + 1)
+    local prefix = ("[Social Credit System]: Civic Reviewer has reviewed you %g/5 stars. "):format(half / 2)
+    assert(sent[#sent]:sub(1, #prefix) == prefix)
+    local line = sent[#sent]:sub(#prefix + 1)
+    assert(line ~= "" and not lines[line])
+    lines[line] = true
+end
+assert(sent[11] == "[Social Credit System]: Civic Reviewer has reviewed you 5/5 stars. Amazing work, you're an upstanding citizen!")
+profile.edit.OnClick()
+profile.editor.whisper:SetChecked(true)
+profile.editor.anonymous:SetChecked(true)
+profile.editor.anonymous.OnClick()
+assert(not profile.editor.whisper:GetChecked() and not profile.editor.whisper.enabled)
+profile.editor.zero.OnClick()
+profile.editor.body:SetText("Private ~ feedback")
+profile.editor.save.OnClick()
+StaticPopupDialogs[popup.which].OnAccept(nil, popup.data)
+assert(#sent == 11 and S.ReviewRatingToken(S.db.reviews[key][S.me.key]) == "a0")
+assert(not ("a0"):match("^%d$") and not ("a0"):match("^%d%.5$"))
+assert(profile.rows[1].name.text == "Anonymous" and not profile.rows[1].ownReview:IsShown())
+assert(S.BlackMarkReviewers(key)[1] == "Anonymous")
+profile.edit.OnClick()
+assert(profile.editor.anonymous:GetChecked() and not profile.editor.whisper.enabled)
+profile.editor.anonymous:SetChecked(false)
+profile.editor.anonymous.OnClick()
+assert(profile.editor.whisper.enabled and not profile.editor.whisper:GetChecked())
+profile:Hide()
+
+S.db.stats[S.me.key].rates[5] = {0, 10, 1, 250, 10, 1}
+S.db.stats[S.me.key].dungeons = 7
+S.db.stats[S.me.key].gearRolls = {sum = 125, count = 2, need = 2, seen = {}}
+SlashCmdList.SOCIALCREDITSYSTEM("self")
+assert(profile.ratesHeading.text == "Lifetime combat stats")
+assert(profile.rates[1].text:find("0 DPS (1)  /  25 HPS (1)", 1, true))
+assert(profile.rates[2].text:find("DPS —  /  HPS —", 1, true))
+assert(profile.stats[1].text == "Dungeons completed  7" and profile.stats[5].text == "")
+assert(profile.stats[6].text == "Average Gear Roll  62.50 (2 rolls)")
+assert(profile.stats[7].text == "Need-to-Greed  2:0")
+emit("TIME_PLAYED_MSG", 90000)
+assert(profile.stats[4].text == "Time played  1d 1h 0m")
+assert(profile.empty.text == "You can't see written reviews of your own character.")
+assert(not profile.reviewHeading:IsShown() and not rawget(profile, "scoreDetail"))
+profile:Hide()
+local root = {CreateDivider = function() end, CreateButton = function(_, text, callback)
+    assert(text == "My stats")
+    callback()
+end}
+menus.MENU_UNIT_SELF(nil, root, {})
+assert(S.openSubject == S.me.key and profile.rates[1].text:find("25 HPS", 1, true))
+profile:Hide()
+SocialCreditSystemMinimapButton:OnClick()
+local history = SocialCreditSystemHistory
+history.Reviewed:OnClick()
+history.myStats:OnClick()
+assert(S.openSubject == S.me.key and not history:IsShown() and profile.back:IsShown())
+profile.back:OnClick()
+assert(history:IsShown() and history.rows[1].entry.subject == key)
+SlashCmdList.SOCIALCREDITSYSTEM("")
+assert(profile.empty.text == "" and profile.reviewHeading:IsShown())
+assert(profile.ratesHeading.text ~= "Lifetime combat stats")
+""")
+
+anonymous_peer, backup_peer, relay_reader = (Client(name) for name in
+    ("Civic Guildmate", "Civic Witness", "Civic Reader"))
+anonymous_author.lua.execute("""
+function GetNumGuildMembers() return 1 end
+function GetGuildRosterInfo() return "Civic Guildmate" end
+emit("GUILD_ROSTER_UPDATE")
+""")
+anonymous_peer.lua.execute("""
+function GetNumGuildMembers() return 1 end
+function GetGuildRosterInfo() return "Civic Reviewer" end
+emit("GUILD_ROSTER_UPDATE")
+""")
+target_key = "test-subject"
+advance([anonymous_author, anonymous_peer, backup_peer], 8)
+for peer in (anonymous_peer, backup_peer):
+    record = peer.s.db.reviews[target_key][anonymous_author.name]
+    assert record.anonymous and record.stars == 0 and record.text == "Private ~ feedback"
+assert anonymous_peer.s.BlackMarkReviewers(target_key)[1] == "Anonymous"
+assert any(":B~" in message[2] for _, message in anonymous_author.g.outbox.items())
+relay_reader.g.SlashCmdList.SOCIALCREDITSYSTEM("")
+advance([relay_reader, anonymous_peer, backup_peer], 10)
+assert relay_reader.s.db.reviews[target_key][anonymous_author.name].anonymous
+
+restored = Client("Civic Reviewer", saved="""
+SocialCreditDB = {version=1, reviews={["test-subject"]={["civic-reviewer"]={
+    subject="test-subject", subjectName="Test Subject", author="civic-reviewer", name="Civic Reviewer",
+    stars=0, text="Private ~ feedback", time=1770000001, revision=1770000001, anonymous=true, direct=true
+}}}}
+""")
+assert restored.s.db.reviews[target_key][restored.name].anonymous
+named = anonymous_author.s.SaveReview(target_key, 3, "Now named")
+advance([anonymous_author, anonymous_peer, backup_peer], 5)
+assert anonymous_peer.s.db.reviews[target_key][anonymous_author.name].anonymous is None
+assert anonymous_author.s.DeleteReview(target_key, named.revision)
+advance([anonymous_author, anonymous_peer, backup_peer], 5)
+assert anonymous_peer.s.Reviews(target_key)[1] == 0
+print("PASS: anonymous reviews, outcome whispers, visible self stats, and both menu shortcuts")
 

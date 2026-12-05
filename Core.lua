@@ -99,8 +99,9 @@ function S.Now()
 end
 
 local function validReviewContent(record)
-    if record.deleted == true then return record.stars == nil and record.text == nil end
+    if record.deleted == true then return record.stars == nil and record.text == nil and record.anonymous == nil end
     return record.deleted == nil and type(record.stars) == "number" and record.stars >= 0 and record.stars <= 5
+        and (record.anonymous == nil or record.anonymous == true)
         and (record.stars * 2) % 1 == 0 and S.ValidText(record.text)
 end
 
@@ -115,9 +116,14 @@ function S.ValidRecord(record)
         and type(record.time) == "number" and record.time > 0 and record.time <= S.Now() + 300
 end
 
+function S.ReviewRatingToken(record)
+    if record.deleted then return "-" end
+    return record.anonymous and ("a" .. record.stars) or tostring(record.stars)
+end
+
 function S.Fingerprint(record)
     return table.concat({record.subject, record.author, record.revision, record.time,
-        record.deleted and "-" or record.stars, record.text or ""}, "~")
+        S.ReviewRatingToken(record), record.text or ""}, "~")
 end
 
 function S.Merge(record, direct)
@@ -215,7 +221,7 @@ function S.Remember(profile)
         and (old.guild ~= profile.guild or old.guildRealm ~= profile.guildRealm) then S.QueuePlayerHistoryRefresh() end
 end
 
-local function saveReview(subject, stars, body, deleting, expectedRevision)
+local function saveReview(subject, stars, body, deleting, expectedRevision, anonymous)
     if not S.me or not S.Viewable(subject) or S.db.alts[subject] then return end
     local author = S.db.authored[subject]
     if author and author ~= S.me.key then return end
@@ -225,13 +231,13 @@ local function saveReview(subject, stars, body, deleting, expectedRevision)
     -- Keep the legacy record field for older versions that read the same SavedVariables.
     local record = S.Merge({subject = subject, subjectName = S.db.names[subject],
         author = S.me.key, name = S.me.name, stars = stars, text = body, time = now, level60 = true, deleted = deleting,
-        revision = math.max(now, old and old.revision + 1 or 1)}, true)
-    if record then S.Publish(record) end
+        anonymous = anonymous, revision = math.max(now, old and old.revision + 1 or 1)}, true)
+    if record then S.Publish(record, old and old.anonymous ~= record.anonymous) end
     return record
 end
 
-function S.SaveReview(subject, stars, body)
-    return saveReview(subject, stars, body)
+function S.SaveReview(subject, stars, body, anonymous)
+    return saveReview(subject, stars, body, nil, nil, anonymous == true or nil)
 end
 
 function S.DeleteReview(subject, revision)
